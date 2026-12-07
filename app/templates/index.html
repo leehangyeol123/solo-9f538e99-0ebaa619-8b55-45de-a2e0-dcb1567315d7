@@ -9,7 +9,7 @@
 <body>
 <main>
   <h1>Redis Cluster 迁槽并发读取</h1>
-  <p class="sub">同槽样例键在迁槽过程中并发 GET：ASK 走导入节点，MOVED 更新槽归属；一次读取的总时限涵盖所有重定向。</p>
+  <p class="sub">同槽键按 Redis 槽合并为一条 MGET（不同槽并行推进）；迁槽中 MGET 收到 TRYAGAIN 时拆组或改用逐键 GET，ASK 走导入节点（同连接先发 ASKING），MOVED 更新槽归属后重读。整批共用一个时限，按输入顺序返回逐键结果。</p>
 
   <section class="panel">
     <h2>集群与阶段</h2>
@@ -30,23 +30,23 @@
   </section>
 
   <section class="panel">
-    <h2>并发读取</h2>
+    <h2>按槽合并读取</h2>
     <form id="read-form">
-      <label>键名（逗号或换行分隔，须同槽）
-        <textarea id="keys-input" rows="3">{account}:1000, {account}:1001, {account}:does-not-exist</textarea>
+      <label>键名（逗号或换行分隔；自动按槽分组，同槽合并 MGET）
+        <textarea id="keys-input" rows="3">{account}:1000, {account}:1001, {account}:missing, {account}:session-list</textarea>
       </label>
       <div class="row">
         <label class="inline">总时限 (ms)
           <input id="timeout-input" type="number" min="50" max="30000" step="50" value="1500">
         </label>
-        <button type="submit">并发 GET</button>
+        <button type="submit">合并读取（MGET）</button>
       </div>
     </form>
     <div id="summary" class="summary hidden"></div>
     <div class="table-wrap">
       <table id="results" class="hidden">
         <thead>
-          <tr><th>键</th><th>槽</th><th>结果</th><th>值 / 错误</th><th>实际路径</th><th>连接数</th></tr>
+          <tr><th>#</th><th>键</th><th>槽</th><th>结果</th><th>读取方式</th><th>值 / 错误</th><th>实际访问路径</th><th>连接数</th></tr>
         </thead>
         <tbody></tbody>
       </table>

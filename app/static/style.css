@@ -90,8 +90,18 @@ label.inline input { width: 96px; }
   border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;
 }
 .summary span b { color: var(--accent); }
+.summary span b.ok { color: var(--ok); }
+.summary span b.muted { color: var(--muted); }
+.summary span b.timeout { color: var(--timeout); }
+.summary span b.err { color: var(--err); }
+.summary span b.mget { color: #7ee0ff; }
+.summary span b.get { color: #9ad7a8; }
+.summary span b.conn { color: var(--accent); }
+.summary span b.tryagain { color: var(--timeout); }
+.summary span b.ask { color: var(--ask); }
 
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.table-wrap { overflow-x: auto; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; }
 
@@ -103,11 +113,27 @@ th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: upp
 .badge.timeout { color: var(--timeout); border-color: var(--timeout); }
 .badge.error { color: var(--err); border-color: var(--err); }
 
+.mode-tag {
+  display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 11.5px;
+  border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+}
+.mode-tag.mget { color: #7ee0ff; border-color: rgba(126,224,255,.5); background: rgba(126,224,255,.07); }
+.mode-tag.get { color: #9ad7a8; border-color: rgba(154,215,168,.5); background: rgba(154,215,168,.07); }
+.mode-tag.mget-get { color: var(--accent); border-color: rgba(91,157,255,.5); background: rgba(91,157,255,.08); }
+.dup-tag {
+  display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 5px;
+  font-size: 11px; color: var(--timeout); border: 1px solid var(--timeout);
+}
+
 .hops { display: flex; gap: 6px; flex-wrap: wrap; }
 .hop { font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); }
 .hop.ASK { color: var(--ask); border-color: var(--ask); }
 .hop.ASKING { color: var(--ask); border-color: var(--ask); background: rgba(255,180,84,.08); }
 .hop.MOVED { color: var(--moved); border-color: var(--moved); }
+.hop.MGET { color: #7ee0ff; border-color: rgba(126,224,255,.55); background: rgba(126,224,255,.07); }
+.hop.GET { color: #9ad7a8; border-color: rgba(154,215,168,.5); background: rgba(154,215,168,.06); }
+.hop.TRYAGAIN { color: var(--timeout); border-color: var(--timeout); background: rgba(247,209,84,.08); }
+.hop.ERROR { color: var(--err); border-color: var(--err); }
 .hop.direct { color: var(--muted); }
 
 .value { color: var(--ok); word-break: break-all; }

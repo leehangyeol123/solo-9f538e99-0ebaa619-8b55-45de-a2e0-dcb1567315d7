@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import socket
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 from . import migrate
 from .cluster_reader import ClusterReader
@@ -13,6 +13,14 @@ from .config import Config
 PHASE_IDLE = "idle"
 PHASE_MIGRATING = "migrating"
 PHASE_COMMITTED = "committed"
+
+
+def _resolve_ip(host: str) -> str | None:
+    """Resolve a configured node host (Docker service name / localhost) to IP."""
+    try:
+        return socket.gethostbyname(host)
+    except OSError:
+        return None
 
 
 class Demo:
@@ -57,15 +65,24 @@ class Demo:
         addr = self.reader.address_of(node_id)
         if addr is None:
             return node_id
+        host, port = addr
         for name, node_addr in self.config.nodes.items():
             if node_addr == addr:
                 return name
-        # A MOVED learned from a container IP that is not a seed address:
-        # match on the port, which is unique in this demo cluster.
-        for name, node_addr in self.config.nodes.items():
-            if node_addr[1] == addr[1]:
+        # CLUSTER SLOTS reports the node's actual address. In Docker that is
+        # the container IP while REDIS_NODES uses the compose service name
+        # (redis-1:6379); resolve the configured name to compare IPs.
+        for name, (cfg_host, cfg_port) in self.config.nodes.items():
+            if cfg_port == port and _resolve_ip(cfg_host) == host:
                 return name
-        return f"{addr[0]}:{addr[1]}"
+        # Local harness uses unique host ports (7001/7002/7003): a port-only
+        # match is unambiguous there. In the compose network every node
+        # listens on 6379, so an ambiguous port match must not mislabel.
+        same_port = [name for name, node_addr in self.config.nodes.items()
+                     if node_addr[1] == port]
+        if len(same_port) == 1:
+            return same_port[0]
+        return f"{host}:{port}"
 
     def cluster_view(self) -> dict:
         """What each node itself reports for the migrated slot."""
@@ -78,7 +95,13 @@ class Demo:
                 entry["keys_in_slot"] = self.reader.raw_command(
                     addr, "CLUSTER", "COUNTKEYSINSLOT", self.config.slot
                 )
-                entry["slot_flags"] = _slot_flags(slots, self.config.slot)
+                nodes_view = self.reader.raw_command(addr, "CLUSTER", "NODES")
+                if isinstance(nodes_view, bytes):
+                    nodes_view = nodes_view.decode("utf-8", "replace")
+                entry["slot_flags"] = _slot_flags_from_nodes(
+                    nodes_view if isinstance(nodes_view, str) else "",
+                    self.config.slot,
+                )
             except Exception as exc:  # noqa: BLE001 - diagnostic endpoint
                 entry["error"] = str(exc)
             view["nodes"][name] = entry
@@ -189,10 +212,13 @@ class Demo:
             }
         timeout_s = self.config.read_timeout_s if timeout_ms is None else timeout_ms / 1000.0
         timeout_s = max(0.05, min(timeout_s, 30.0))
+        # The single deadline starts at batch acceptance and is shared by
+        # queueing, every socket op, split retries and GET fallbacks.
         started = time.monotonic()
-        with ThreadPoolExecutor(max_workers=len(keys)) as pool:
-            results = list(pool.map(lambda k: self.reader.masked_get(k, timeout_s), keys))
+        deadline = started + timeout_s
+        results, counters = self.reader.read_batch(keys, deadline=deadline)
         elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+        wire = counters.as_dict()
         return {
             "ok": True,
             "results": [r.to_dict() for r in results],
@@ -202,7 +228,15 @@ class Demo:
                 "miss": sum(1 for r in results if r.status == "miss"),
                 "timeout": sum(1 for r in results if r.status == "timeout"),
                 "error": sum(1 for r in results if r.status == "error"),
-                "connections": sum(r.connections for r in results),
+                # Actual wire usage for this batch: command counts and real
+                # TCP opens (a connection shared by several commands/keys is
+                # opened once and counted once).
+                "get_count": wire["get_count"],
+                "mget_count": wire["mget_count"],
+                "asking_count": wire["asking_count"],
+                "tryagain_count": wire["tryagain_count"],
+                "connections": wire["connections_opened"],
+                "slot_groups": len({r.slot for r in results}),
                 "distinct_slots": sorted({r.slot for r in results}),
                 "elapsed_ms": elapsed_ms,
                 "timeout_ms": int(timeout_s * 1000),
@@ -222,15 +256,16 @@ def _slot_owner_addr(slots_reply, slot: int) -> str | None:
     return None
 
 
-def _slot_flags(slots_reply, slot: int) -> dict[str, bool]:
+def _slot_flags_from_nodes(nodes_text: str, slot: int) -> dict[str, bool]:
+    """Derive MIGRATING/IMPORTING for one slot from ``CLUSTER NODES`` markers.
+
+    A migrating source prints ``[<slot>->-<target-id>]`` on its own line;
+    the importing target prints ``[<slot>-<-<source-id>]``.
+    """
     flags = {"importing": False, "migrating": False}
-    if not isinstance(slots_reply, list):
-        return flags
-    for entry in slots_reply:
-        if isinstance(entry, list) and len(entry) >= 3 and int(entry[0]) <= slot <= int(entry[1]):
-            if len(entry) > 3:
-                flags["importing"] = bool(entry[3])
-            if len(entry) > 4:
-                flags["migrating"] = bool(entry[4])
-            return flags
+    for line in nodes_text.splitlines():
+        if f"[{slot}->-" in line:
+            flags["migrating"] = True
+        if f"[{slot}-<-" in line or f"[{slot}<-" in line:
+            flags["importing"] = True
     return flags

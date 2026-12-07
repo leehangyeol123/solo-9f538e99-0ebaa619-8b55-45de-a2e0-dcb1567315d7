@@ -143,13 +143,16 @@ class NodeConnection:
     """A single TCP connection to one cluster node.
 
     Every send/read is bounded by the caller-supplied deadline so redirects
-    cannot reset the clock.
+    cannot reset the clock. ``on_sent``, when given, is invoked once per
+    logical command immediately before its bytes are written, so batch
+    statistics can count the GET/MGET commands actually issued on the wire.
     """
 
-    def __init__(self, host: str, port: int, deadline: float):
+    def __init__(self, host: str, port: int, deadline: float, on_sent=None):
         self.host = host
         self.port = port
         self.deadline = deadline
+        self.on_sent = on_sent
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ReadTimedOut()
@@ -158,6 +161,10 @@ class NodeConnection:
         except socket.timeout as exc:
             raise ReadTimedOut() from exc
         self._stream = self._sock.makefile("rb")
+
+    def _note_sent(self, command_name) -> None:
+        if self.on_sent is not None:
+            self.on_sent(command_name)
 
     def _remaining(self) -> float:
         remaining = self.deadline - time.monotonic()
@@ -169,6 +176,7 @@ class NodeConnection:
         payload = encode_command(*args)
         try:
             self._sock.settimeout(self._remaining())
+            self._note_sent(args[0] if args else b"")
             self._sock.sendall(payload)
             self._sock.settimeout(self._remaining())
             return _read_reply(self._stream)
@@ -180,12 +188,15 @@ class NodeConnection:
     def commands(self, *command_args) -> list:
         """Send several commands in one write, then read every reply.
 
-        Used to put `ASKING` and the original `GET` on the wire back to back
-        on the same connection.
+        Used to put `ASKING` and the original `GET`/`MGET` on the wire back
+        to back on the same connection. Each logical command is reported to
+        ``on_sent`` even though they share one TCP write.
         """
         payload = b"".join(encode_command(*args) for args in command_args)
         try:
             self._sock.settimeout(self._remaining())
+            for args in command_args:
+                self._note_sent(args[0] if args else b"")
             self._sock.sendall(payload)
             replies = []
             for _ in command_args:

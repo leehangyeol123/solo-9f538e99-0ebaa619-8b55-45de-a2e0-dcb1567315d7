@@ -49,6 +49,10 @@ done
 echo "seeding sample keys on node1"
 redis-cli -h redis-1 -p 6379 set "{account}:1000" "seed:{account}:1000:on:node1" >/dev/null
 redis-cli -h redis-1 -p 6379 set "{account}:1001" "seed:{account}:1001:on:node1" >/dev/null
+# Non-string fixture in the same slot (1407): MGET collapses its WRONGTYPE
+# to nil in Redis 8, so the page's nil -> GET fallback reports the type error.
+redis-cli -h redis-1 -p 6379 del "{account}:session-list" >/dev/null 2>&1 || true
+redis-cli -h redis-1 -p 6379 lpush "{account}:session-list" "session-a" "session-b" >/dev/null
 
 echo "cluster ready"
 redis-cli -h redis-1 -p 6379 cluster info | grep -E "cluster_state|cluster_slots_assigned|cluster_known_nodes"

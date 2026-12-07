@@ -55,6 +55,27 @@ async function postJSON(url, body) {
   return res.json();
 }
 
+const MODE_LABELS = {
+  mget: "MGET 合并",
+  get: "GET 逐键",
+  "mget+get": "MGET→GET 核验",
+};
+const MODE_CLS = {
+  mget: "mget",
+  get: "get",
+  "mget+get": "mget-get",
+};
+
+function hopClass(hop) {
+  const kind = hop.split(" ")[0];
+  if (kind === "ASK" || kind === "ASKING" || kind === "MOVED") return kind;
+  if (kind === "MGET") return "mget";
+  if (kind === "GET") return "get";
+  if (kind === "TRYAGAIN") return "tryagain";
+  if (kind === "ERROR") return "error";
+  return "direct";
+}
+
 function hopsCell(hops, servedBy) {
   const wrap = document.createElement("div");
   wrap.className = "hops";
@@ -65,16 +86,15 @@ function hopsCell(hops, servedBy) {
     wrap.appendChild(tag);
   }
   for (const hop of hops) {
-    const kind = hop.split(" ")[0];
     const tag = document.createElement("span");
-    tag.className = "hop " + (kind === "ASK" || kind === "ASKING" || kind === "MOVED" ? kind : "direct");
+    tag.className = "hop " + hopClass(hop);
     tag.textContent = hop;
     wrap.appendChild(tag);
   }
   if (hops.length && servedBy) {
     const tag = document.createElement("span");
     tag.className = "hop direct";
-    tag.textContent = "读于 " + servedBy;
+    tag.textContent = "应答于 " + servedBy;
     wrap.appendChild(tag);
   }
   return wrap;
@@ -89,25 +109,46 @@ function renderRead(payload) {
     return;
   }
   const s = payload.summary;
-  summary.innerHTML = [
-    `共 <b>${s.requested}</b> 键`,
-    `命中 <b>${s.hit}</b>`,
-    `不存在 <b>${s.miss}</b>`,
-    `超时 <b>${s.timeout}</b>`,
-    `错误 <b>${s.error}</b>`,
-    `新开连接 <b>${s.connections}</b>`,
-    `同槽 <b>${s.distinct_slots.map((v) => "slot " + v).join(" / ")}</b>`,
-    `耗时 <b>${s.elapsed_ms}</b> ms`,
-    `时限 <b>${s.timeout_ms}</b> ms`,
-  ].join(" | ");
+  const stat = (label, value, cls) =>
+    `<span>${label} <b${cls ? ` class="${cls}"` : ""}>${value}</b></span>`;
+  const bits = [
+    stat("共", s.requested + " 键"),
+    stat("命中", s.hit, "ok"),
+    stat("不存在", s.miss, "muted"),
+    stat("超时", s.timeout, "timeout"),
+    stat("错误", s.error, "err"),
+    stat("实发 MGET", s.mget_count, "mget"),
+    stat("实发 GET", s.get_count, "get"),
+  ];
+  if (s.tryagain_count) bits.push(stat("TRYAGAIN", s.tryagain_count, "tryagain"));
+  if (s.asking_count) bits.push(stat("ASKING", s.asking_count, "ask"));
+  bits.push(
+    stat("新开连接", s.connections, "conn"),
+    stat("槽分组", s.slot_groups ?? s.distinct_slots.length),
+    stat("槽", s.distinct_slots.map((v) => "slot " + v).join(" / ")),
+    stat("耗时", s.elapsed_ms + " ms"),
+    stat("时限", s.timeout_ms + " ms"),
+  );
+  summary.innerHTML = bits.join(" | ");
 
   const tbody = $("results").querySelector("tbody");
   tbody.innerHTML = "";
-  for (const r of payload.results) {
+  payload.results.forEach((r, i) => {
     const tr = document.createElement("tr");
+
+    const idxTd = document.createElement("td");
+    idxTd.className = "dim";
+    idxTd.textContent = String(i + 1);
 
     const keyTd = document.createElement("td");
     keyTd.textContent = r.key;
+    if (payload.results.some((o, j) => j !== i && o.key === r.key)) {
+      const dup = document.createElement("span");
+      dup.className = "dup-tag";
+      dup.textContent = "重复键";
+      keyTd.appendChild(document.createElement("br"));
+      keyTd.appendChild(dup);
+    }
 
     const slotTd = document.createElement("td");
     slotTd.textContent = r.slot;
@@ -117,6 +158,12 @@ function renderRead(payload) {
     badge.className = "badge " + r.status;
     badge.textContent = { hit: "命中", miss: "不存在", timeout: "超时", error: "错误" }[r.status] || r.status;
     statusTd.appendChild(badge);
+
+    const modeTd = document.createElement("td");
+    const mode = document.createElement("span");
+    mode.className = "mode-tag " + (MODE_CLS[r.mode] || "none");
+    mode.textContent = MODE_LABELS[r.mode] || "—";
+    modeTd.appendChild(mode);
 
     const valueTd = document.createElement("td");
     if (r.status === "hit") {
@@ -133,9 +180,9 @@ function renderRead(payload) {
     const connTd = document.createElement("td");
     connTd.textContent = r.connections;
 
-    tr.append(keyTd, slotTd, statusTd, valueTd, hopsTd, connTd);
+    tr.append(idxTd, keyTd, slotTd, statusTd, modeTd, valueTd, hopsTd, connTd);
     tbody.appendChild(tr);
-  }
+  });
   $("results").classList.remove("hidden");
   if (payload.status) renderStatus(payload.status);
 }

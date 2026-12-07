@@ -88,6 +88,10 @@ for key in "{account}:1000" "{account}:1001"; do
   fi
 done
 
+# Non-string fixture (same slot 1407) for the missing/WRONGTYPE mixed read.
+"$REDIS_CLI" -p 7001 del "{account}:session-list" >/dev/null 2>&1 || true
+"$REDIS_CLI" -p 7001 lpush "{account}:session-list" "session-a" "session-b" >/dev/null
+
 cd "$APP_DIR"
 REDIS_NODES="node1=127.0.0.1:7001,node2=127.0.0.1:7002,node3=127.0.0.1:7003" \
 SOURCE_NODE=node1 TARGET_NODE=node2 \
